@@ -113,6 +113,8 @@ table.board tr.me{background:rgba(95,230,255,.14);font-weight:700}
 /* cards */
 #screen{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(2,6,16,.45)}
 #screen[hidden]{display:none}
+/* a full card hides the 3D view's labels: they would show through it and stick out at its edges */
+body:has(#screen:not([hidden]) .card:not(.side)) #tags{visibility:hidden}
 [data-theme=light] #screen{background:rgba(220,230,245,.35)}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);width:min(640px,100%);max-height:calc(100dvh - 32px);overflow:auto;padding:20px 22px;line-height:1.45}
 .card h2{font-size:28px;margin:4px 0 8px}.card h3{color:var(--gold);margin:16px 0 6px}
@@ -163,6 +165,7 @@ blockquote{margin:10px 0}
   #right{grid-area:3/1;border-left:none;overflow:visible;min-height:auto}
   .card.side{margin:auto;width:min(560px,100%)}
   #screen:has(.card.side){background:rgba(2,6,16,.35)}
+  #screen{top:var(--hud-h,0px)}.card{max-height:calc(100dvh - var(--hud-h,0px) - 32px)}
   .meters .lbl{display:none}
   #hStatic{width:50px}
 }
