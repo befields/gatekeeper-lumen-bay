@@ -53,6 +53,12 @@ const { browser, page, wait, check, clickCard, cardText, SOLVE, LEGIBLE, done, u
   await clickCard(p, /Set a PIN/); for (const d of '4321') await p.keyboard.press(d); await wait(50); for (const d of '4321') await p.keyboard.press(d); await wait(100);
   check(/Booth settings/.test(await cardText(p)) && await p.evaluate(() => !!JSON.parse(localStorage.getItem('gatekeeper-lumen-bay')).staffPin), 'a staff PIN can be set (stored as a salted hash)');
   check(await p.evaluate(() => !localStorage.getItem('gatekeeper-lumen-bay').includes('4321')), 'the PIN itself is never stored');
+  // leaving the staff screens any other way (here: Volume, then Esc) locks them again too
+  await clickCard(p, /^Volume$/); await wait(50); await p.keyboard.press('Escape'); await wait(100);
+  await p.keyboard.down('Control'); await p.keyboard.down('Alt'); await p.keyboard.press('s'); await p.keyboard.up('Alt'); await p.keyboard.up('Control'); await wait(100);
+  check(/Staff PIN/.test(await cardText(p)), 'after Esc from a staff screen, the staff menu asks for the PIN again');
+  for (const d of '4321') await p.keyboard.press(d); await wait(100);
+  check(/Booth settings/.test(await cardText(p)), 'the right PIN opens it again');
   await clickCard(p, /^Close$/); await wait(100);
   await p.keyboard.down('Control'); await p.keyboard.down('Alt'); await p.keyboard.press('s'); await p.keyboard.up('Alt'); await p.keyboard.up('Control'); await wait(100);
   check(/Staff PIN/.test(await cardText(p)), 'with a PIN set, the staff menu asks for it');

@@ -56,6 +56,27 @@ const { browser, page, ready, wait, check, clickCard, cardText, done } = require
   // the game reads the pad once per animation frame; with the software renderer a frame can take longer than a fixed sleep, so wait for the menu
   await g.waitForFunction(() => !document.getElementById('screen').hidden && /Paused/.test(document.getElementById('card').textContent), { timeout: 5000 }).catch(() => {});
   check(/Paused/.test(await cardText(g)), 'a gamepad’s Start button opens the menu');
-  check(![p, r, e, g].some((x) => x.errs.length), `no page errors ${[p, r, e, g].flatMap((x) => x.errs).join(' | ')}`);
+  // restarting while a run's packets are still flying: the run stops quietly and the level can run again
+  const m = await page(b, { motion: 'on' });
+  for (const id of ['7-3', '8-1']) {
+    await m.evaluate((i) => { GK.startLevel(i); if (i === '7-3') GK.setOs({ route: 'web', select: 'db', from: 'web', port: '5432' }); else { const L = GK.levelById(i); GK.setFw({ services: L.solution.services.slice(), rich: L.solution.rich.map((x) => ({ ...x })) }); } GK.run(); }, id);
+    await wait(400);
+    await m.evaluate((i) => GK.startLevel(i), id); await wait(300);
+    check(await m.evaluate(() => !GK.busy() && document.getElementById('screen').hidden), `${id}: restarting mid-run leaves the level ready to run (no stray result card)`);
+    await m.waitForFunction(() => GK.S.runs === 0, { timeout: 3000 }).catch(() => {});
+    const ran = await m.evaluate(async (i) => { if (i === '7-3') GK.setOs({ route: 'web', select: 'db', from: 'web', port: '5432' }); else { const L = GK.levelById(i); GK.setFw({ services: L.solution.services.slice(), rich: L.solution.rich.map((x) => ({ ...x })) }); } await GK.run(); return { runs: GK.S.runs, busy: GK.busy(), card: GK.card() }; }, id);
+    check(ran.runs === 1 && !ran.busy, `${id}: the next run after a restart goes through (${JSON.stringify(ran)})`);
+  }
+  // the finale's retry starts the finale again, with the points it began with
+  const fin = await m.evaluate(async () => { GK.newRun('story'); GK.S.score = 5000; GK.startLevel('8-3'); const ids = GK.LEVELS.map((l) => l.id); GK.S.list = ids; GK.S.levelIdx = ids.indexOf('8-3'); GK.S.score = 9000; GK.end('lost'); await new Promise((r) => setTimeout(r, 50));
+    const b2 = [...document.querySelectorAll('#card button')].find((x) => /Try the finale again/.test(x.textContent)); if (!b2) return null; b2.click(); await new Promise((r) => setTimeout(r, 50)); return { id: GK.S.level.id, score: GK.S.score }; });
+  check(fin && fin.id === '8-3' && fin.score === 5000, `Try the finale again restarts 8-3 with the points it started with (${JSON.stringify(fin)})`);
+  // broken saved data: the title still works, without Continue
+  const bad = await page(b, { progress: { levelId: 'no-such-level', score: 'x' }, board: 'x', boothBoard: [null, { name: 'A', score: 1, date: '2026-01-01' }], cleared: 'all', vol: { music: 'loud' }, staffPin: 7, missedQueue: [1, 2] });
+  const bt = await cardText(bad);
+  check(/Start the night shift/.test(bt) && !/Continue/.test(bt), 'malformed saved data is dropped: the title shows, with no Continue');
+  await clickCard(bad, /^Leaderboard$/); await wait(50);
+  check(/Back/.test(await cardText(bad)), 'the leaderboard opens with a malformed saved board');
+  check(![p, r, e, g, m, bad].some((x) => x.errs.length), `no page errors ${[p, r, e, g, m, bad].flatMap((x) => x.errs).join(' | ')}`);
   await b.close(); done();
 })().catch((e) => { console.error(e); process.exit(1); });

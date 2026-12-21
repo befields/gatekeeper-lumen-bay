@@ -28,13 +28,18 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      # gatekeeper.html is the Red Hat edition and the source of truth; the general
-      # edition is made from it by tools/brand.cjs.
-      - name: Build the general edition
-        run: npm run brand
+          cache: npm
+      - name: Install build tools
+        run: npm ci
+      # src/ is the source of truth: build both editions from it, so a source change that
+      # was never rebuilt (or a hand edit of a built file) fails here.
+      - name: Build both editions from src/
+        run: npm run build
       - name: Check the committed files match the build
         run: |
-          git diff --exit-code -- gatekeeper.html gatekeeper-open.html || { echo "::error::gatekeeper-open.html is out of date. Run npm run brand and commit the result."; exit 1; }
+          git diff --exit-code -- gatekeeper.html gatekeeper-open.html || { echo "::error::gatekeeper.html or gatekeeper-open.html is out of date. Run npm run build and commit the result."; exit 1; }
+      - name: Network simulator tests (Node, no browser)
+        run: npm run test:sim
 
   browser:
     name: Browser tests (${{ matrix.group }}${{ matrix.edition == 'general' && ', general edition' || '' }})

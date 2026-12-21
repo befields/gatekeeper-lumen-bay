@@ -53,9 +53,27 @@ const MAC = (id) => {
   return `00:00:5E:00:53:${net.macs[id].toString(16).toUpperCase().padStart(2, '0')}`;
 };
 
+// ================= saved data =================
+// localStorage can hold anything (an old version, a hand edit): keep only values of the right shape.
+{
+  const obj = (x) => !!x && typeof x === 'object' && !Array.isArray(x), num = (x) => typeof x === 'number' && Number.isFinite(x), str = (x) => typeof x === 'string';
+  const keep = (k, ok) => { if (store[k] != null && !ok(store[k])) delete store[k]; };
+  for (const k of ['booth', 'won', 'music', 'sfx', 'boothMusic', 'allHours']) keep(k, (x) => typeof x === 'boolean');
+  keep('theme', (x) => x === 'dark' || x === 'light'); keep('motion', (x) => x === 'paused' || x === 'on'); keep('mode', (x) => x === 'engineer' || x === 'apprentice');
+  keep('lastName', (x) => str(x) && x.length <= 16); keep('pinLock', num); keep('staffPin', (x) => obj(x) && str(x.salt) && str(x.hash));
+  keep('vol', (x) => obj(x) && Object.values(x).every((v) => num(v)));
+  keep('cleared', (x) => Array.isArray(x) && x.every((n) => Number.isInteger(n) && n >= 1 && n <= 8));
+  keep('missedQueue', (x) => Array.isArray(x) && x.every((id) => str(id) && REVIEW[id]));
+  const entry = (e) => obj(e) && str(e.name) && num(e.score) && str(e.date);
+  for (const k of ['board', 'boothBoard']) { keep(k, Array.isArray); if (store[k]) store[k] = store[k].filter(entry); }
+  keep('progress', (p) => obj(p) && str(p.levelId) && LEVELS.some((l) => l.id === p.levelId) && (p.score == null || num(p.score)) && (p.static == null || num(p.static))
+    && (p.misses == null || Array.isArray(p.misses) && p.misses.every((m) => obj(m) && REVIEW[m.id])) && ['hours', 'done'].every((k) => p[k] == null || Array.isArray(p[k]) && p[k].every(Number.isInteger)));
+}
+
 // ================= settings =================
 const params = new URLSearchParams(location.search);
-if (params.has('booth')) { store.booth = params.get('booth') !== 'off'; save(); }
+// ?booth turns booth mode on; ?booth=off leaves it only when no staff PIN guards it (the staff menu does that)
+if (params.has('booth') && (params.get('booth') !== 'off' || !store.staffPin)) { store.booth = params.get('booth') !== 'off'; save(); }
 let booth = !!store.booth;
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let theme = store.theme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
@@ -103,10 +121,11 @@ function showCard(build, kind = 'card', focus = true) {
   c.replaceChildren(); c.className = 'card';
   build(c);
   scr.hidden = false; cardKind = kind; cardSince = performance.now(); lastCard = build;
+  if (kind !== 'staff' && kind !== 'pin') staffOpen = false;
   if (focus) { const f = c.querySelector('.cta') || c.querySelector('button, input, select'); if (f) setTimeout(() => f.focus({ preventScroll: true }), 30); }
   c.scrollTop = 0;
 }
-function hideCard() { $('screen').hidden = true; cardKind = null; }
+function hideCard() { $('screen').hidden = true; cardKind = null; staffOpen = false; }
 const kicker = (t) => h('div', { class: 'kicker', text: t });
 const title2 = (t) => h('h2', { id: 'cardTitle', text: t });
 function docLink(label, url) {
@@ -176,7 +195,7 @@ function soundCard(back) {
       return h('label', { class: 'slider' }, h('span', { text: label }), i); };
     c.append(kicker('Sound'), title2('Sound'), slider('music', 'Music volume'), slider('sfx', 'Effects volume'),
       h('div', { class: 'btns' }, btn(`Music: ${musicOn ? 'on' : 'off'}`, () => { toggleMusic(); soundCard(back); }), btn(`Effects: ${sfxOn ? 'on' : 'off'}`, () => { toggleSfx(); soundCard(back); }), btn('Done', back, 'cta')));
-  });
+  }, back === staff ? 'staff' : 'card');
 }
 
 // ================= the city map =================
@@ -217,12 +236,19 @@ function hourIntro(n, go) {
 }
 
 // ================= views =================
+// Cards on narrow screens open below the top bar (index.html), so its menu stays in reach: track its height.
+if (window.ResizeObserver) new ResizeObserver(() => document.documentElement.style.setProperty('--hud-h', $('hud').offsetHeight + 'px')).observe($('hud'));
 function setView(v) { document.body.dataset.view = v; $('play').hidden = v !== 'level'; requestAnimationFrame(() => scene.resize()); }
 
 // ================= a level =================
 function startLevel(i) {
   S.levelIdx = i;
   const L = levelById(S.list[i]); S.level = L;
+  // A run still animating on the level being left stops quietly (see runGuard), so the new level can run at once.
+  S.levelRun = (S.levelRun || 0) + 1; busy = false; $('bRun').disabled = false;
+  // Where a retry starts from: the points when this level, and this hour, began.
+  S.levelStart = { score: S.score };
+  if (!S.hourStart || S.hourStart.hour !== L.hour) S.hourStart = { hour: L.hour, score: S.score };
   S.net = makeNet(L); S.runs = 0; S.fails = 0; S.twist = 0; S.sel = null; S.last = null; S.results = null; S.events = [];
   S.play = L.kind === 'playbook' ? { hosts: '', module: '', vlans: [{ vlan_id: '', name: '' }, { vlan_id: '', name: '' }], state: '', stage: 0 } : null;
   S.os = L.kind === 'openshift' ? { route: '', select: '', from: '', port: '' } : null;
@@ -507,6 +533,8 @@ function fieldEditor(box, n, f) {
 
 // ================= running traffic =================
 let busy = false;
+// True once the player has left the level a run started on (a restart, another level, the title).
+const runGuard = () => { const S0 = S, r0 = S.levelRun; return () => S !== S0 || !S || S.levelRun !== r0; };
 async function runTraffic(auto = false) {
   if (busy || !S || !S.level || !$('screen').hidden) return;
   const L = S.level;
@@ -536,8 +564,8 @@ async function runTraffic(auto = false) {
     if (!gone() && !r.ok && r.fail && r.fail.where && !r.fail.leak) scene.burst(r.fail.where);
   }));
   scene.flash(false);
-  busy = false; $('bRun').disabled = false;
   if (gone()) return;
+  busy = false; $('bRun').disabled = false;
   const failed = res.results.filter((r) => !r.ok);
   renderTickets(); renderEvents(); levelTags(); renderRight();
   if (failed.length) {
@@ -684,6 +712,7 @@ async function racks(recap) {
 }
 async function runPlaybookUI() {
   const L = S.level, p = S.play; busy = true;
+  const gone = runGuard();
   const play = { hosts: p.hosts, module: p.module, vlans: p.vlans.filter((v) => v.vlan_id !== '').map((v) => ({ vlan_id: +v.vlan_id, name: v.name })), state: p.state };
   const res = checkPlaybook(L, play, { drift: L.drift });
   const recapTxt = (r) => { const v = Object.values(r.recap); return `ok=${v.filter((x) => x === 'ok').length} changed=${v.filter((x) => x === 'changed').length}`; };
@@ -691,6 +720,7 @@ async function runPlaybookUI() {
   if (p.stage === 0) {
     S.runs++;
     if (res.first.recap) await racks(res.first.recap);
+    if (gone()) return;
     busy = false;
     if (!res.ok) { S.fails++; addStatic(6); p.recaps[0] = res.first.errors.length ? 'failed' : recapTxt(res.first); renderTickets(); sfx.fail(); return whyCard({ fail: { why: res.why, layer: 'pb' } }, { text: 'The playbook didn’t do the job' }); }
     p.ok = play; p.recaps[0] = recapTxt(res.first); p.stage = 1; renderTickets(); sfx.ok();
@@ -723,10 +753,12 @@ function openshiftPanel(box) {
 }
 async function runOpenshiftUI() {
   busy = true; S.runs++;
+  const gone = runGuard();
   const res = openshiftRun(osCfg());
   S.results = { results: res.results.map((r) => ({ id: r.id, ok: r.ok, fail: r.ok ? null : { why: r.expect === 'blocked' ? `${r.text.replace(' must NOT', '')} got through: ${r.why}` : r.why, layer: 'os' } })) };
   const from = { o1: 'internet', o2: 'web', o3: 'printer', o4: 'internet' }, to = { o1: 'web', o2: 'db', o3: 'db', o4: 'db' };
-  await Promise.all(res.results.map((r, i) => new Promise((done) => setTimeout(() => scene.clusterPacket(from[r.id], to[r.id], r.reached, done), motionPaused ? 0 : i * 300))));
+  await Promise.all(res.results.map((r, i) => new Promise((done) => setTimeout(() => (gone() ? done() : scene.clusterPacket(from[r.id], to[r.id], r.reached, done)), motionPaused ? 0 : i * 300))));
+  if (gone()) return;
   busy = false; renderTickets();
   const bad = S.results.results.find((r) => !r.ok);
   if (bad) { S.fails++; addStatic(6); sfx.fail(); return whyCard(bad, { text: res.results.find((r) => r.id === bad.id).text }); }
@@ -779,13 +811,16 @@ function gateItems() {
 const fwCfg = () => ({ services: S.fw.services, rich: S.fw.rich.filter((r) => r.source && r.action && r.service) });
 async function runGateUI() {
   const L = S.level; busy = true; S.runs++;
+  const gone = runGuard();
   const res = gateEvaluate(L, fwCfg()); S.results = res;
   S.events = [];
   const shown = res.all.slice(0, 28);
   await Promise.all(shown.map((p, i) => new Promise((done) => setTimeout(() => {
+    if (gone()) return done();
     S.events.push({ text: `${p.src} → ${p.proto.toUpperCase()} ${p.port}, ${p.label}: ${p.v.pass ? 'accepted' : 'stopped'} (${p.v.by})`, cls: p.v.pass === p.legit ? (p.v.pass ? 'ok' : '') : 'bad' }); renderEvents();
     scene.gatePacket(p.v.pass, p.legit, done);
   }, motionPaused ? 0 : i * 160))));
+  if (gone()) return;
   busy = false; renderTickets();
   if (!res.ok) { S.fails++; addStatic(6); sfx.fail(); return gateWhy(res); }
   scene.gateState('safe'); sfx.ok(); levelDone();
@@ -917,7 +952,7 @@ function endScreen(how) {
     c.append(docs);
     const btns = h('div', { class: 'btns' });
     if (scoreable && !S.saved) btns.append(btn('Add my score', () => nameEntry(how), 'cta'));
-    if (lost && S.kind === 'story' && S.level) btns.append(btn(S.level.live ? 'Try the finale again' : 'Try this hour again', () => { const i = S.list.indexOf(levelsOfHour(S.level.hour)[0].id); S.static = 50; S.liveState = null; startLevel(Math.max(0, i)); }, scoreable && !S.saved ? 'sec' : 'cta'));
+    if (lost && S.kind === 'story' && S.level) btns.append(btn(S.level.live ? 'Try the finale again' : 'Try this hour again', () => { const live = S.level.live, i = live ? S.levelIdx : S.list.indexOf(levelsOfHour(S.level.hour)[0].id), from = live ? S.levelStart : S.hourStart; if (from) S.score = from.score; S.saved = false; S.static = 50; S.liveState = null; startLevel(Math.max(0, i)); }, scoreable && !S.saved ? 'sec' : 'cta'));
     btns.append(btn('Main menu', title, scoreable && !S.saved || lost ? 'sec' : 'cta'), btn('Field guide', () => fieldGuide(() => endScreen(how))));
     c.append(btns);
   }, 'end');
@@ -1223,7 +1258,8 @@ if (window.ResizeObserver) new ResizeObserver(() => scene.resize()).observe($('s
 hud(); title(); requestAnimationFrame(tick);
 
 // For the automated tests: read-only views of the game, plus the same actions a player takes.
-window.GK = {
+// Only a browser driven by automation (navigator.webdriver) gets them, so a player can't use them from the console.
+if (navigator.webdriver) window.GK = {
   get S() { return S; }, LEVELS, HOURS, REVIEW, levelById,
   act: (a) => { const ok = act(a); if (ok) renderRight(); return ok; }, run: () => runTraffic(), startLevel: (id) => { if (!S) newRun('practice'); S.list = [id]; startLevel(0); },
   setPlay: (p) => { Object.assign(S.play, p); renderRight(); }, setOs: (o) => { Object.assign(S.os, o); renderRight(); }, setFw: (f) => { Object.assign(S.fw, f); renderRight(); }, setEda: (e) => { Object.assign(S.eda, e); renderRight(); },

@@ -172,8 +172,11 @@ export function cityTagPos(id) { if (!R) return null; const d = R.city.districts
 
 // ---------------- a level's close-up ----------------
 function clearView() {
-  if (R.view) { R.scene.remove(R.view.group); R.view.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }
-  R.view = null; R.packets.forEach((p) => { R.scene.remove(p.m); p.resolve(); }); R.packets = []; R.anims = [];
+  if (R.view) { R.scene.remove(R.view.group); R.view.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach((m) => m.dispose()); }); }
+  R.view = null; R.packets.forEach((p) => { R.scene.remove(p.m); p.m.geometry.dispose(); p.m.material.dispose(); p.resolve(); }); R.packets = [];
+  // Finish every running animation now: its done() removes its mesh and resolves whoever waits on it
+  // (a run in game.js awaits these). Dropping them would leave that run waiting, and busy, for ever.
+  const anims = R.anims; R.anims = []; for (const a of anims) a.done && a.done();
   R.city.group.visible = false;
   setTags([]);
 }
@@ -261,7 +264,7 @@ function linkCurve(net, l) {
 export function syncLinks(net, linkStates = {}) {
   if (!R || !R.view) return;
   const V = R.view;
-  for (const [id, o] of V.links) { V.group.remove(o.g); o.g.traverse((x) => x.geometry && x.geometry.dispose()); }
+  for (const [id, o] of V.links) { V.group.remove(o.g); o.g.traverse((x) => { if (x.geometry) x.geometry.dispose(); if (x.material) [].concat(x.material).forEach((m) => m.dispose()); }); }
   V.links.clear();
   for (const l of net.links) {
     if (!net.nodes[l.a] || !net.nodes[l.b]) continue;
@@ -321,7 +324,7 @@ function stepPackets(dt) {
     const len = s.c.getLength ? s.c.getLength() : 5;
     p.t += (dt * p.speed * 6) / Math.max(2, len);
     if (p.t >= 1) { p.t = 0; p.i++; }
-    if (p.i >= p.segs.length) { R.scene.remove(p.m); p.m.geometry.dispose(); R.packets.splice(k, 1); p.resolve(); continue; }
+    if (p.i >= p.segs.length) { R.scene.remove(p.m); p.m.geometry.dispose(); p.m.material.dispose(); R.packets.splice(k, 1); p.resolve(); continue; }
     const cur = p.segs[p.i]; cur.c.getPoint(cur.rev ? 1 - p.t : p.t, p.m.position); p.m.position.y += 0.25;
   }
 }
@@ -329,7 +332,7 @@ export function burst(id, color = 0xff5a5a) {
   if (!R || !R.view || R.paused) return;
   const g = R.view.nodes.get(id) || R.view.group; const pos = g.position.clone().setY(1.2);
   const m = new Mesh(new SphereGeometry(0.3, 16, 12), new MeshBasicMaterial({ color, transparent: true, opacity: 0.9 })); m.position.copy(pos); R.scene.add(m);
-  R.anims.push({ t: 0, dur: 0.6, step: (k) => { m.scale.setScalar(1 + k * 5); m.material.opacity = 0.9 * (1 - k); }, done: () => { R.scene.remove(m); m.geometry.dispose(); } });
+  R.anims.push({ t: 0, dur: 0.6, step: (k) => { m.scale.setScalar(1 + k * 5); m.material.opacity = 0.9 * (1 - k); }, done: () => { R.scene.remove(m); m.geometry.dispose(); m.material.dispose(); } });
 }
 export function flash(on) { if (R && R.view) R.view.win.emissiveIntensity = on ? 1.4 : 0.25; }
 
@@ -362,7 +365,7 @@ export function gatePacket(pass, legit, onDone) {
   R.anims.push({ t: 0, dur: pass ? 2.2 : 1.4, step: (k) => {
     if (!pass) { const u = Math.min(1, k / 0.9); V.inCurve.getPointAt(u * 0.97, m.position); if (k > 0.9) m.scale.setScalar(1 + (k - 0.9) * 30); m.material.transparent = true; m.material.opacity = k > 0.9 ? 1 - (k - 0.9) * 10 : 1; }
     else if (k < 0.6) V.inCurve.getPointAt(k / 0.6, m.position); else out.getPointAt((k - 0.6) / 0.4, m.position);
-  }, done: () => { R.scene.remove(m); m.geometry.dispose(); onDone && onDone(); } });
+  }, done: () => { R.scene.remove(m); m.geometry.dispose(); m.material.dispose(); onDone && onDone(); } });
 }
 export function gateState(mode) { if (R && R.view && R.view.ringMat) { R.view.ringMat.emissive.set(mode === 'safe' ? 0x5fe6ff : 0xff3b3b); } }
 
@@ -410,7 +413,7 @@ export function clusterPacket(from, to, ok, onDone) {
   const V = R.view, a = from === 'internet' ? V.edge : V.pods.get(from).position.clone().setY(1.8), bpos = V.pods.get(to).position.clone().setY(1.8);
   const c = new QuadraticBezierCurve3(a, a.clone().lerp(bpos, 0.5).setY(4), bpos);
   const m = new Mesh(new SphereGeometry(0.28, 12, 8), new MeshBasicMaterial({ color: ok ? PKT.req : PKT.bad })); R.scene.add(m);
-  R.anims.push({ t: 0, dur: 1.4, step: (k) => c.getPoint(ok ? k : Math.min(k, 0.85), m.position), done: () => { R.scene.remove(m); m.geometry.dispose(); onDone && onDone(); } });
+  R.anims.push({ t: 0, dur: 1.4, step: (k) => c.getPoint(ok ? k : Math.min(k, 0.85), m.position), done: () => { R.scene.remove(m); m.geometry.dispose(); m.material.dispose(); onDone && onDone(); } });
 }
 
 // ---------------- HTML tags that follow 3D things ----------------
