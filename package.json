@@ -19,8 +19,8 @@
     "test:qr": "node tests/run-all.cjs qr"
   },
   "devDependencies": {
-    "puppeteer-core": "26.1.0",
-    "rolldown": "1.4.0",
+    "puppeteer-core": "26.3.0",
+    "rolldown": "1.5.1",
     "three": "0.187.0"
   },
   "engines": {
